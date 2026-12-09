@@ -45,7 +45,21 @@ def make_agent_card(base_url: str) -> AgentCard:
     # TODO A1.1: trả về AgentCard(...) với name="shipping-agent", version semver, provider,
     #            default_input_modes / default_output_modes, capabilities, supported_interfaces
     #            (JSONRPC, url=base_url, protocol_version="1.0") và skill "shipping.track".
-    raise NotImplementedError("TODO A1.1: make_agent_card")
+    return AgentCard(
+        name="shipping-agent",
+        description="Tra cứu vận đơn của team Logistics",
+        version="1.0.0",
+        provider=AgentProvider(organization="Logistics", url="https://logistics.example.com"),
+        default_input_modes=["text/plain"],
+        default_output_modes=["text/plain", "application/json"],
+        capabilities=AgentCapabilities(streaming=False),
+        supported_interfaces=[AgentInterface(protocol_binding="JSONRPC", url=base_url, protocol_version="1.0")],
+        skills=[AgentSkill(
+            id="shipping.track", name="Tra cứu vận đơn",
+            description="Tra cứu trạng thái, vị trí và ngày giao dự kiến",
+            tags=["shipping", "tracking"], examples=["Tra cứu VD-1001"],
+        )],
+    )
 
 
 class ShippingExecutor(AgentExecutor):
@@ -67,7 +81,21 @@ class ShippingExecutor(AgentExecutor):
         #               rồi updater.complete(...)
         #   Data part: {"tracking_id": ..., "status": ..., "location": ..., "eta": ...}
         #   Hàm hữu ích: new_data_part(dict, media_type="application/json"), new_text_part(text=...)
-        raise NotImplementedError("TODO A1.2: ShippingExecutor.execute")
+        match = TRACKING_RE.search(text)
+        if match is None:
+            await updater.reject(message=reply("Cần mã vận đơn VD-... để tra cứu vận chuyển."))
+            return
+        tracking_id = match.group()
+        shipment = SHIPMENTS.get(tracking_id)
+        if shipment is None:
+            await updater.failed(message=reply(f"Không tìm thấy vận đơn {tracking_id}."))
+            return
+        summary = f"{tracking_id}: {shipment['status']}, {shipment['location']}, dự kiến {shipment['eta']}."
+        await updater.add_artifact(name="shipment", parts=[
+            new_data_part({"tracking_id": tracking_id, **shipment}, media_type="application/json"),
+            new_text_part(text=summary),
+        ])
+        await updater.complete(message=reply("Đã tra cứu vận đơn."))
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         raise NotImplementedError("Task một lượt, không hỗ trợ huỷ")
