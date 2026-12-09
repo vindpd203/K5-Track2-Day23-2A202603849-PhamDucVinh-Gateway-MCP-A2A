@@ -31,6 +31,10 @@ class DurableRun:
     def __init__(self, db_path: str, run_id: str) -> None:
         self.run_id = run_id
         self._db = sqlite3.connect(db_path)
+        self._db.execute("""CREATE TABLE IF NOT EXISTS journal (
+            run_id TEXT, seq INTEGER, name TEXT, result TEXT,
+            PRIMARY KEY (run_id, seq))""")
+        self._db.commit()
         # TODO R1.1: tạo bảng journal nếu chưa có. Gợi ý cột: run_id, seq (thứ tự bước),
         #            name (tên bước), result (JSON). Khoá chính (run_id, seq).
         self._seq = 0  # vị trí bước tiếp theo trong lần chạy này
@@ -46,17 +50,33 @@ class DurableRun:
         - Giá trị trả về lần đầu phải GIỐNG HỆT lúc replay (gợi ý: trả json.loads(json.dumps(...))).
         """
         # TODO R1.2
-        raise NotImplementedError("TODO R1.2: step")
+        row = self._db.execute(
+            "SELECT name, result FROM journal WHERE run_id = ? AND seq = ?",
+            (self.run_id, self._seq),
+        ).fetchone()
+        if row is not None:
+            if row[0] != name:
+                raise NonDeterminismError(f"Bước {self._seq}: đã ghi {row[0]}, nhận {name}")
+            result_json = row[1]
+        else:
+            result_json = json.dumps(fn(*args, **kwargs))
+            self._db.execute("INSERT INTO journal VALUES (?, ?, ?, ?)",
+                             (self.run_id, self._seq, name, result_json))
+            self._db.commit()
+        self._seq += 1
+        return json.loads(result_json)
 
     def now(self) -> float:
         """Thời điểm hiện tại, nhưng đi qua journal để replay ra cùng một giá trị."""
         # TODO R1.3: một dòng
-        raise NotImplementedError("TODO R1.3: now")
+        return self.step("now", time.time)
 
     def history(self) -> list[tuple[int, str]]:
         """Danh sách (seq, name) đã ghi của run này, theo thứ tự seq."""
         # TODO R1.4
-        raise NotImplementedError("TODO R1.4: history")
+        return self._db.execute(
+            "SELECT seq, name FROM journal WHERE run_id = ? ORDER BY seq", (self.run_id,),
+        ).fetchall()
 
     def close(self) -> None:
         self._db.close()
